@@ -257,4 +257,6 @@ def run_tool(name: str, arguments_json: str | None, registry: dict | None = None
         result = {"error": f"bad arguments for {name}: {err}"}
     except Exception as err:  # DB down, bad value, ... -> tell the model, don't crash
         result = {"error": f"{name} failed: {type(err).__name__}: {err}"}
-    return args, json.dumps(result, default=str)  # default=str handles dates/Decimals
+    # ensure_ascii=False: send "₹" as ₹, not "\u20b9". Small models copy the escape
+    # code literally into their answers; it also costs more tokens.
+    return args, json.dumps(result, default=str, ensure_ascii=False)  # default=str handles dates/Decimals
