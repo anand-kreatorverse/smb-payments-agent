@@ -81,10 +81,14 @@ class Tracer:
 # ---------------------------------------------------------------------------
 # The loop
 # ---------------------------------------------------------------------------
-def run_agent(question: str, max_steps: int = MAX_STEPS) -> str:
+def run_agent(question: str, max_steps: int = MAX_STEPS, *, tools=None,
+              tool_runner=None, system_prompt=None) -> str:
+    """tools / tool_runner / system_prompt let later days reuse this loop."""
+    tools = tools or TOOLS
+    tool_runner = tool_runner or run_tool
     tracer = Tracer()
     messages = [
-        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "system", "content": system_prompt or SYSTEM_PROMPT},
         {"role": "user", "content": question},
     ]
     total_in = total_out = 0
@@ -94,12 +98,13 @@ def run_agent(question: str, max_steps: int = MAX_STEPS) -> str:
         for step in range(1, max_steps + 1):
             t0 = time.perf_counter()
             resp = client.chat.completions.create(
-                model=MODEL, messages=messages, tools=TOOLS, temperature=0
+                model=MODEL, messages=messages, tools=tools, temperature=0
             )
             ms = int((time.perf_counter() - t0) * 1000)
             msg = resp.choices[0].message
-            print("resp:", resp);
-            print("msg:", msg);
+            if os.getenv("AGENT_DEBUG"):  # AGENT_DEBUG=1 to see raw responses
+                print("resp:", resp)
+                print("msg:", msg)
             usage = resp.usage
             total_in += usage.prompt_tokens if usage else 0
             total_out += usage.completion_tokens if usage else 0
@@ -123,7 +128,7 @@ def run_agent(question: str, max_steps: int = MAX_STEPS) -> str:
             # Run every tool the model asked for (there can be several per step).
             for tc in msg.tool_calls:
                 t1 = time.perf_counter()
-                args, result = run_tool(tc.function.name, tc.function.arguments)
+                args, result = tool_runner(tc.function.name, tc.function.arguments)
                 tool_ms = int((time.perf_counter() - t1) * 1000)
                 is_error = '"error"' in result[:12]
                 print(f"  step {step}: {tc.function.name}({tc.function.arguments}) "

@@ -242,9 +242,9 @@ REGISTRY = {
 }
 
 
-def run_tool(name: str, arguments_json: str | None) -> tuple[dict, str]:
+def run_tool(name: str, arguments_json: str | None, registry: dict | None = None) -> tuple[dict, str]:
     """Run one tool call safely. Returns (args, result_json). Never raises."""
-    fn = REGISTRY.get(name)
+    fn = (registry or REGISTRY).get(name)
     try:
         args = json.loads(arguments_json or "{}")
     except json.JSONDecodeError:
