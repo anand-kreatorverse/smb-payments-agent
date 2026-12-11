@@ -19,6 +19,7 @@ from pathlib import Path
 from anyio.from_thread import start_blocking_portal
 from mcp.client.session import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
+from mcp.client.streamable_http import create_mcp_http_client, streamable_http_client
 
 ROOT = Path(__file__).resolve().parents[3]
 SERVER = Path(__file__).with_name("server.py")
@@ -43,23 +44,39 @@ def to_openai_tool(tool) -> dict:
     }}
 
 
+def _transport():
+    """Pick how to reach the kitchen.
+
+    MCP_SERVER_URL set  -> HTTP: phone a remote server (Day 5, e.g. on Render), with the API key.
+    not set             -> stdio: start server.py ourselves, in the same room (Day 4).
+    """
+    url = os.getenv("MCP_SERVER_URL")
+    if url:
+        import httpx2  # the HTTP library the MCP SDK uses
+        headers = {"Authorization": f"Bearer {os.environ['MCP_API_KEY']}"}
+        # 120 s: a free Render server may need ~1 minute to wake up from sleep.
+        http = create_mcp_http_client(headers=headers, timeout=httpx2.Timeout(120.0))
+        return streamable_http_client(url, http_client=http)
+    # env=os.environ: by default the MCP SDK passes only a few safe variables to the
+    # server process; pass ours so command-line overrides (e.g. EMBED_MODEL=...) reach it.
+    params = StdioServerParameters(command=sys.executable, args=[str(SERVER)],
+                                   cwd=str(ROOT), env=dict(os.environ))
+    return stdio_client(params)
+
+
 @contextmanager
-def mcp_tools(command: str = sys.executable, args: list[str] | None = None):
-    """Start the MCP server as a subprocess (stdio transport) and yield (tools, tool_runner).
+def mcp_tools():
+    """Connect to the MCP server and yield (tools, tool_runner).
 
     with mcp_tools() as (tools, run_tool):
         run_agent(question, tools=tools, tool_runner=run_tool)
     """
-    # env=os.environ: by default the MCP SDK passes only a few safe variables to the
-    # server process; pass ours so command-line overrides (e.g. EMBED_MODEL=...) reach it.
-    params = StdioServerParameters(command=command, args=args or [str(SERVER)],
-                                   cwd=str(ROOT), env=dict(os.environ))
     with start_blocking_portal() as portal, \
-         portal.wrap_async_context_manager(stdio_client(params)) as (read, write), \
-         portal.wrap_async_context_manager(ClientSession(read, write)) as session:
+         portal.wrap_async_context_manager(_transport()) as streams, \
+         portal.wrap_async_context_manager(ClientSession(streams[0], streams[1])) as session:
 
         portal.call(session.initialize)                 # 1. handshake
-        listed = portal.call(session.list_tools)        # 2. discover tools at runtime
+        listed = portal.call(session.list_tools)        # 2. discover tools at runtime (read the menu)
         tools = [to_openai_tool(t) for t in listed.tools]
 
         def tool_runner(name: str, arguments_json: str | None) -> tuple[dict, str]:
@@ -68,7 +85,7 @@ def mcp_tools(command: str = sys.executable, args: list[str] | None = None):
             except json.JSONDecodeError:
                 return {}, json.dumps({"error": f"arguments were not valid JSON: {arguments_json!r}"})
             try:
-                result = portal.call(session.call_tool, name, args)   # 3. call over MCP
+                result = portal.call(session.call_tool, name, args)   # 3. place the order
             except Exception as err:
                 return args, json.dumps({"error": f"MCP call failed: {type(err).__name__}: {err}"})
             text = "".join(getattr(c, "text", "") for c in result.content)

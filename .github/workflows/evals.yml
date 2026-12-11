@@ -1,0 +1,41 @@
+# CI: run the 12 evals on GitHub's machines whenever code is pushed to master.
+# If fewer than 10 pass, the run goes red, so a change that breaks the agent is visible.
+#
+# Setup once: GitHub repo -> Settings -> Secrets and variables -> Actions -> New secret:
+#   DATABASE_URL     (your Supabase session-pooler URL)
+#   GEMINI_API_KEY   (your Gemini key)
+# Each run uses ~40k free-tier tokens and adds/removes drafts in the demo database.
+name: evals
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:            # "Run workflow" button in the Actions tab
+
+jobs:
+  evals:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Install dependencies
+        run: uv sync --frozen
+      - name: Run evals
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          LLM_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          LLM_BASE_URL: https://generativelanguage.googleapis.com/v1beta/openai/
+          LLM_MODEL: gemini-flash-latest
+          EMBED_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          EMBED_BASE_URL: https://generativelanguage.googleapis.com/v1beta/openai/
+          EMBED_MODEL: gemini-embedding-001
+          EMBED_DIM: "768"
+          EVAL_PAUSE: "6"       # a little slower, to stay under free-tier rate limits
+        run: uv run python src/smb_payments_agent/day5/run_evals.py --json results.json
+      - name: Save results (answers + traces)
+        if: always()            # keep the results even when evals fail
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-results
+          path: results.json

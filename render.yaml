@@ -1,0 +1,28 @@
+# Render Blueprint: deploys the MCP server (the "kitchen") as a public HTTPS service.
+# Render dashboard -> New -> Blueprint -> pick this repo. Free plan: sleeps after
+# ~15 min idle and takes ~1 minute to wake on the next request.
+services:
+  - type: web
+    name: smb-payments-mcp
+    runtime: python
+    plan: free
+    region: singapore                      # same region as the Supabase database
+    branch: master
+    buildCommand: pip install uv && uv sync --frozen --no-dev
+    startCommand: uv run --no-sync python src/smb_payments_agent/day4/server.py --http
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.8"
+      - key: MCP_API_KEY                   # Render creates a random key; copy it for the UI
+        generateValue: true
+      - key: DATABASE_URL                  # sync: false = you type the value in the dashboard
+        sync: false
+      - key: EMBED_API_KEY                 # your Gemini key (search_policy embeds the question)
+        sync: false
+      - key: EMBED_BASE_URL
+        value: https://generativelanguage.googleapis.com/v1beta/openai/
+      - key: EMBED_MODEL
+        value: gemini-embedding-001        # must match the model that built policy_chunks
+      - key: EMBED_DIM
+        value: "768"

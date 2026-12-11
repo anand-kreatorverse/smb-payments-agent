@@ -13,6 +13,7 @@ Run (HTTP, for a remote server on Day 5):
 IMPORTANT for stdio: stdout IS the protocol channel. Never print() to stdout
 in this process; a stray print corrupts the messages. Use stderr for logs.
 """
+import hmac
 import json
 import os
 import sys
@@ -109,9 +110,62 @@ def draft_reminder(
 # Deliberately NOT exposed: approving, sending, marking paid, deleting.
 # Those are human actions (see day4/review_drafts.py).
 
+# ---------------------------------------------------------------------------
+# HTTP mode (Day 5): the kitchen gets a front door on the internet, with a lock.
+# ---------------------------------------------------------------------------
+class ApiKeyGate:
+    """Tiny ASGI middleware: every request must carry 'Authorization: Bearer <MCP_API_KEY>'.
+
+    Without it, anyone who finds the URL could call our tools. '/' and '/health'
+    stay open (no data) so the host can check the server is alive.
+    """
+
+    def __init__(self, app, api_key: str):
+        self.app, self.api_key = app, api_key
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":                   # lifespan events etc. pass straight through
+            return await self.app(scope, receive, send)
+        if scope["path"] in ("/", "/health"):
+            return await self._reply(send, 200, b'{"status": "ok"}')
+        headers = dict(scope.get("headers") or [])
+        given = headers.get(b"authorization", b"").decode()
+        # compare_digest takes the same time for right and wrong keys (no timing hints)
+        if not hmac.compare_digest(given.encode(), f"Bearer {self.api_key}".encode()):
+            return await self._reply(send, 401, b'{"error": "missing or wrong API key"}')
+        return await self.app(scope, receive, send)
+
+    @staticmethod
+    async def _reply(send, status: int, body: bytes):
+        await send({"type": "http.response.start", "status": status,
+                    "headers": [(b"content-type", b"application/json")]})
+        await send({"type": "http.response.body", "body": body})
+
+
+def run_http() -> None:
+    import uvicorn
+    from mcp.server.transport_security import TransportSecuritySettings
+
+    api_key = os.getenv("MCP_API_KEY", "")
+    if len(api_key) < 16:
+        # Fail safe: never expose the tools publicly without a real key.
+        sys.exit("Refusing to start: set MCP_API_KEY (16+ random characters) for HTTP mode.")
+
+    # Only accept requests addressed to our own hostname (blocks DNS-rebinding tricks).
+    # Render sets RENDER_EXTERNAL_HOSTNAME automatically; PUBLIC_HOST lets you set it elsewhere.
+    public_host = os.getenv("PUBLIC_HOST") or os.getenv("RENDER_EXTERNAL_HOSTNAME")
+    allowed = ["localhost:*", "127.0.0.1:*"] + ([public_host] if public_host else [])
+    app = mcp.streamable_http_app(
+        host="0.0.0.0",
+        transport_security=TransportSecuritySettings(allowed_hosts=allowed, allowed_origins=[]),
+    )
+    port = int(os.getenv("PORT", "8000"))           # hosts like Render choose the port
+    print(f"MCP server on http://0.0.0.0:{port}/mcp (API key required)", file=sys.stderr)
+    uvicorn.run(ApiKeyGate(app, api_key), host="0.0.0.0", port=port, log_level="warning")
+
+
 if __name__ == "__main__":
     if "--http" in sys.argv:
-        print(f"MCP server on http://0.0.0.0:{os.getenv('PORT', '8000')}/mcp", file=sys.stderr)
-        mcp.run("streamable-http", host="0.0.0.0", port=int(os.getenv("PORT", "8000")))
+        run_http()
     else:
-        mcp.run()  # stdio
+        mcp.run()  # stdio: the client starts us as a subprocess
