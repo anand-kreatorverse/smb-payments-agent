@@ -60,6 +60,7 @@ from smb_payments_agent.day2.agent import MODEL, run_agent  # noqa: E402
 from smb_payments_agent.day2.db import connect  # noqa: E402
 from smb_payments_agent.day4.agent import MAX_STEPS, SYSTEM_PROMPT  # noqa: E402
 from smb_payments_agent.day4.mcp_client import mcp_tools  # noqa: E402
+from smb_payments_agent.stretch import pdf_import  # noqa: E402
 
 st.set_page_config(page_title="SMB Payments Agent", page_icon="💸", layout="wide")
 
@@ -100,7 +101,7 @@ with st.sidebar:
     if not os.getenv("APP_PASSWORD"):
         st.warning("No APP_PASSWORD set. Fine locally, never for a public URL.")
 
-tab_ask, tab_review = st.tabs(["💬 Ask the agent", "✅ Review drafts"])
+tab_ask, tab_review, tab_import = st.tabs(["💬 Ask the agent", "✅ Review drafts", "📄 Import invoice PDF"])
 
 
 # ---------------------------------------------------------------------------
@@ -234,3 +235,71 @@ with tab_review:
     if decided:
         st.subheader("Recently decided")
         st.dataframe([dict(r) for r in decided], hide_index=True, use_container_width=True)
+
+
+# ---------------------------------------------------------------------------
+# Tab 3: import an invoice from a PDF (a person confirms before anything is saved)
+# ---------------------------------------------------------------------------
+with tab_import:
+    st.caption("Upload a text-based invoice PDF. The AI reads it, code checks the maths and dates, "
+               "and nothing is saved until you confirm. Try the files in samples/invoices/.")
+    upload = st.file_uploader("Invoice PDF", type="pdf")
+
+    if upload is not None:
+        key = f"{upload.name}:{upload.size}"
+        if st.session_state.get("pdf_key") != key:          # new file: forget the old result
+            st.session_state.pdf_key, st.session_state.pdf_result = key, None
+        try:
+            text = pdf_import.read_pdf_text(upload)
+        except Exception as err:
+            st.error(str(err))
+            st.stop()
+        with st.expander("Text found in the PDF (what the AI will read)"):
+            st.text(text)
+
+        if st.button("🔍 Extract with AI"):
+            with st.spinner("Reading the invoice…"):
+                inv, log = pdf_import.extract_invoice(text)
+            if inv is None:
+                st.session_state.pdf_result = {"error": "Could not extract a valid invoice (" + "; ".join(log) + ")."}
+            else:
+                with connect() as conn:
+                    checks = pdf_import.check_invoice(inv, conn)
+                st.session_state.pdf_result = {"inv": inv, "checks": checks, "log": log}
+
+        result = st.session_state.get("pdf_result")
+        if result and "error" in result:
+            st.error(result["error"])
+        elif result:
+            inv, checks = result["inv"], result["checks"]
+            cols = st.columns(4)
+            cols[0].metric("Invoice", inv.invoice_number)
+            cols[1].metric("Customer", inv.customer_name)
+            cols[2].metric("Total", f"₹{inv.total:,.2f}")
+            cols[3].metric("Due date", checks.due_date.isoformat() if checks.due_date else "—")
+            st.dataframe([i.model_dump(mode="json") for i in inv.line_items], hide_index=True,
+                         use_container_width=True)
+            st.caption(f"Subtotal ₹{inv.subtotal:,.2f} · Tax ₹{inv.tax:,.2f} · Issued {inv.issue_date} · "
+                       f"{', '.join(result['log'])}")
+            for e in checks.errors:
+                st.error(e)
+            for w in checks.warnings:
+                st.warning(w)
+
+            if checks.errors:
+                st.info("This invoice can't be saved until the errors are fixed.")
+            else:
+                confirmed = True
+                if checks.warnings:
+                    confirmed = st.checkbox("I have checked the warnings above against the PDF.")
+                who = st.session_state.get("reviewer")
+                if not who:
+                    st.caption("Enter your name in the sidebar to save.")
+                if st.button("💾 Save invoice", disabled=not (confirmed and who)):
+                    try:
+                        with connect() as conn:
+                            number = pdf_import.save_invoice(inv, checks, who, upload.name, conn)
+                        st.success(f"Saved {number}. Ask the agent about it in the first tab.")
+                        st.session_state.pdf_result = None
+                    except Exception as err:
+                        st.error(f"Not saved: {err}")

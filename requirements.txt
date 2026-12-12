@@ -23,7 +23,9 @@ certifi==2026.11.20
 cffi==2.1.1 ; platform_python_implementation != 'PyPy'
     # via cryptography
 charset-normalizer==3.5.3
-    # via requests
+    # via
+    #   pdfminer-six
+    #   requests
 click==8.5.1
     # via
     #   streamlit
@@ -31,7 +33,9 @@ click==8.5.1
 colorama==0.4.6 ; sys_platform == 'win32'
     # via typer
 cryptography==51.0.1
-    # via pyjwt
+    # via
+    #   pdfminer-six
+    #   pyjwt
 faker==40.69.0
     # via smb-payments-agent
 h11==0.16.0
@@ -92,8 +96,14 @@ packaging==26.4
     #   streamlit
 pandas==3.1.2
     # via streamlit
+pdfminer-six==20260107
+    # via pdfplumber
+pdfplumber==0.11.11
+    # via smb-payments-agent
 pillow==13.0.0
-    # via streamlit
+    # via
+    #   pdfplumber
+    #   streamlit
 protobuf==7.37.0
     # via streamlit
 psycopg==3.3.9
@@ -119,6 +129,8 @@ pygments==2.21.0
     # via rich
 pyjwt==2.15.1
     # via mcp
+pypdfium2==5.15.2
+    # via pdfplumber
 python-dateutil==4.0.0
     # via pandas
 python-dotenv==1.2.4

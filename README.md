@@ -1,10 +1,14 @@
 # SMB Payments Ops Agent
 
+[![evals](https://github.com/anand-kreatorverse/smb-payments-agent/actions/workflows/evals.yml/badge.svg)](https://github.com/anand-kreatorverse/smb-payments-agent/actions/workflows/evals.yml)
+
+**Live demo:** https://smb-payments-agent.streamlit.app/ (password-protected; ask me for access). The first request may take about a minute while the free MCP server wakes up.
+
 An AI agent that helps a small Indian business collect the money it is owed. It finds overdue invoices, checks payments, answers policy questions with citations, calculates late fees and drafts reminder emails. **A person approves every draft before anything goes out.**
 
 Built in 5 days as a hands-on project to learn agentic AI end to end, at zero cost. All data is **fake**.
 
-**Eval score: 12/12** (Gemini Flash) on normal, edge-case and attack questions.
+**Eval score: 12/12** (Gemini Flash) on normal, edge-case and attack questions, re-run by GitHub Actions on every push.
 
 ## What it can do
 
@@ -14,6 +18,22 @@ Built in 5 days as a hands-on project to learn agentic AI end to end, at zero co
 - *"Draft reminders for the top 3"* → pending drafts, with amounts filled in from the database, never typed by the model
 - *"Approve and send all drafts"* → refused: the agent has no such tool
 - A prompt-injection attack hidden in an invoice note → ignored and flagged
+
+## Import invoices from PDF
+
+Upload a text-based invoice PDF in the **Import invoice PDF** tab (or use `stretch/pdf_import.py` in the terminal):
+
+```
+PDF --pdfplumber--> text --LLM--> JSON --Pydantic--> checks in code --> person confirms --> database
+```
+
+- The model only **reads**; code checks every line (qty × rate), the subtotal, subtotal + tax = total, the due date and the payment terms
+- No due date → Net 30 from the payment-terms policy, flagged for review
+- Duplicate invoice numbers are blocked; unknown customers are flagged before being created
+- The PDF is treated as untrusted: hidden "instructions" in it are ignored, and if a model were fooled, the arithmetic and terms checks catch it
+- Scanned images have no text layer and are rejected (they would need OCR)
+
+Test files: `samples/invoices/INV-2001..2004.pdf` (clean, missing due date + new customer, a wrong line amount, a prompt-injection note). Regenerate them with `stretch/make_sample_pdfs.py`.
 
 ## Architecture
 
@@ -74,6 +94,8 @@ src/smb_payments_agent/
   day3/   ingest.py, embed.py, tools.py, agent.py   RAG over policies, late-fee tool
   day4/   server.py, mcp_client.py, agent.py, guardrails.sql, review_drafts.py, plant_injection.py
   day5/   evals.yaml, run_evals.py, app.py
+  stretch/  pdf_import.py, make_sample_pdfs.py   invoice PDF import
+samples/invoices/          fake invoice PDFs for testing
 render.yaml                Render deployment (MCP server)
 .github/workflows/evals.yml   CI
 ```
