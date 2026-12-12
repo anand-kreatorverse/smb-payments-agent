@@ -23,12 +23,35 @@ import streamlit as st  # noqa: E402
 from dotenv import load_dotenv  # noqa: E402
 
 load_dotenv(ROOT / ".env")                  # local: settings from .env
-try:                                        # cloud: settings from the Secrets page
-    for key, value in st.secrets.items():
-        if isinstance(value, str):
-            os.environ.setdefault(key, value)
-except Exception:
-    pass                                    # no secrets file locally; that's fine
+def _load_secrets() -> None:
+    """Cloud: copy the Secrets page into environment variables (also values under a [section])."""
+    try:
+        items = dict(st.secrets)
+    except Exception:
+        return                              # no secrets file locally; that's fine
+    for key, value in items.items():
+        if isinstance(value, dict) or hasattr(value, "items"):   # e.g. [general] section
+            for sub_key, sub_value in dict(value).items():
+                os.environ.setdefault(sub_key, str(sub_value))
+        else:
+            os.environ.setdefault(key, str(value))
+
+
+_load_secrets()
+
+# Fail with a clear message instead of a KeyError deep inside an import.
+REQUIRED = ["DATABASE_URL", "LLM_API_KEY", "LLM_BASE_URL", "LLM_MODEL"]
+missing = [k for k in REQUIRED if not os.getenv(k)]
+if os.getenv("MCP_SERVER_URL") and not os.getenv("MCP_API_KEY"):
+    missing.append("MCP_API_KEY")
+if missing:
+    st.error("Missing settings: " + ", ".join(missing))
+    st.markdown(
+        "Locally: add them to `.env`. On Streamlit Cloud: **Manage app → Settings → Secrets**, "
+        "one per line like `LLM_MODEL = \"gemini-flash-latest\"` (quotes required), then save. "
+        "The app restarts by itself."
+    )
+    st.stop()
 
 # Import AFTER settings are loaded: these modules read env variables at import time.
 import psycopg  # noqa: E402
